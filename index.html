@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>カスタム・マルチビューアー（エラー修正版）</title>
+    <style>
+        body {
+            margin: 0;
+            background-color: #111;
+            color: white;
+            font-family: sans-serif;
+            overflow: hidden;
+        }
+
+        /* 全体コントロールパネル（左上に常駐） */
+        .global-control {
+            position: fixed;
+            top: 10px;
+            left: 10px;
+            z-index: 200;
+            background: rgba(24, 24, 27, 0.85);
+            padding: 8px 12px;
+            border-radius: 6px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.6);
+            backdrop-filter: blur(4px);
+            border: 1px solid #333;
+        }
+        .global-control span {
+            font-size: 0.85rem;
+            font-weight: bold;
+            color: #ccc;
+        }
+        .global-control button {
+            background: #2d2d30;
+            border: 1px solid #4f4f54;
+            color: white;
+            width: 28px;
+            height: 28px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 1.1rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s;
+        }
+        .global-control button:hover {
+            background: #9146ff;
+            border-color: #a970ff;
+        }
+
+        /* グリッドレイアウト */
+        .grid-container {
+            display: grid;
+            grid-gap: 8px;
+            padding: 8px;
+            height: 100vh;
+            box-sizing: border-box;
+            transition: all 0.3s ease;
+        }
+
+        .grid-container.count-1 { grid-template-columns: 1fr; }
+        .grid-container.count-2 { grid-template-columns: 1fr 1fr; }
+        .grid-container.count-3 { grid-template-columns: 1fr 1fr 1fr; }
+        .grid-container.count-4 { grid-template-columns: 1fr 1fr; }
+        .grid-container.count-5, .grid-container.count-6 { grid-template-columns: 1fr 1fr 1fr; }
+
+        /* 通常の配信枠 */
+        .stream-box {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            background: #18181b;
+            border: 2px solid #27272a;
+            border-radius: 6px;
+            box-sizing: border-box;
+            cursor: pointer;
+            overflow: hidden;
+        }
+        .stream-box:hover {
+            border-color: #9146ff;
+        }
+
+        /* 各枠のホバー設定パネル */
+        .input-panel {
+            position: absolute;
+            top: -60px;
+            left: 0;
+            width: 100%;
+            height: 45px;
+            background: rgba(24, 24, 27, 0.95);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            z-index: 20;
+            transition: top 0.25s ease;
+        }
+        .stream-box:hover .input-panel {
+            top: 0;
+        }
+
+        .input-panel select, .input-panel input, .input-panel button {
+            background: #2d2d30;
+            border: 1px solid #4f4f54;
+            color: white;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 0.8rem;
+            outline: none;
+        }
+        .input-panel input { width: 280px; }
+        .input-panel button {
+            background: #9146ff;
+            border: none;
+            cursor: pointer;
+            font-weight: bold;
+        }
+        .input-panel button:hover { background: #a970ff; }
+
+        .click-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            background: transparent;
+        }
+
+        iframe {
+            width: 100%;
+            height: 100%;
+            border: none;
+        }
+
+        .placeholder-text {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #52525b;
+            font-size: 0.85rem;
+            pointer-events: none;
+            text-align: center;
+            line-height: 1.5;
+        }
+
+        /* 拡大時のスタイル */
+        .stream-box.expanded {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 150;
+            border: 3px solid #ff4e4e;
+            border-radius: 0;
+        }
+
+        .stream-box.expanded .click-overlay {
+            width: 40px;
+            height: 40px;
+            left: auto;
+            right: 15px;
+            top: 15px;
+            background: rgba(0, 0, 0, 0.7);
+            color: white;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 24px;
+            font-weight: bold;
+        }
+        .stream-box.expanded .click-overlay::after { content: "×"; }
+        .stream-box.expanded .input-panel { display: none !important; }
+    </style>
+</head>
+<body>
+
+<div class="global-control">
+    <span>表示枠数:</span>
+    <button id="decrease-btn">−</button>
+    <span id="current-count" style="color: #9146ff; font-size: 1.1rem;">4</span>
+    <button id="increase-btn">+</button>
+</div>
+
+<div class="grid-container count-4" id="grid-container">
+    <!-- 1〜6枠 -->
+    <script>
+        // HTMLの記述をスッキリさせるため、JSで6個の枠を自動生成します
+        for (let i = 1; i <= 6; i++) {
+            document.write(`
+                <div class="stream-box" data-index="${i}" style="${i > 4 ? 'display: none;' : ''}">
+                    <div class="input-panel">
+                        <select class="platform-select">
+                            <option value="twitch">Twitch</option>
+                            <option value="youtube">YouTube</option>
+                        </select>
+                        <input type="text" class="stream-id" placeholder="URL または ID を入力">
+                        <button class="load-btn">表示</button>
+                    </div>
+                    <div class="click-overlay"></div>
+                    <div class="placeholder-text">【${i}枠】<br>ホバーしてURLかIDを入力</div>
+                    <iframe src="" allowfullscreen style="display: none;"></iframe>
+                </div>
+            `);
+        }
+    </script>
+</div>
+
+<script>
+    const container = document.getElementById('grid-container');
+    const streamBoxes = document.querySelectorAll('.stream-box');
+    const currentCountText = document.getElementById('current-count');
+    const increaseBtn = document.getElementById('increase-btn');
+    const decreaseBtn = document.getElementById('decrease-btn');
+
+    let currentCount = 4;
+    const MAX_COUNT = 6;
+    const MIN_COUNT = 1;
+
+    function updateGrid(newCount) {
+        container.className = `grid-container count-${newCount}`;
+        currentCountText.textContent = newCount;
+
+        streamBoxes.forEach(box => {
+            const index = parseInt(box.getAttribute('data-index'));
+            if (index <= newCount) {
+                box.style.display = 'block';
+            } else {
+                box.style.display = 'none';
+                const iframe = box.querySelector('iframe');
+                const placeholder = box.querySelector('.placeholder-text');
+                iframe.src = "";
+                iframe.style.display = 'none';
+                placeholder.style.display = 'block';
+            }
+        });
+        currentCount = newCount;
+    }
+
+    increaseBtn.addEventListener('click', () => {
+        if (currentCount < MAX_COUNT) updateGrid(currentCount + 1);
+    });
+    decreaseBtn.addEventListener('click', () => {
+        if (currentCount > MIN_COUNT) updateGrid(currentCount - 1);
+    });
+
+    streamBoxes.forEach(box => {
+        const overlay = box.querySelector('.click-overlay');
+        const loadBtn = box.querySelector('.load-btn');
+        const platformSelect = box.querySelector('.platform-select');
+        const streamIdInput = box.querySelector('.stream-id');
+        const iframe = box.querySelector('iframe');
+
+        overlay.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (!iframe.src || iframe.style.display === 'none') return;
+
+            if (box.classList.contains('expanded')) {
+                box.classList.remove('expanded');
+            } else {
+                streamBoxes.forEach(b => b.classList.remove('expanded'));
+                box.classList.add('expanded');
+            }
+        });
+
+        loadBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            loadStream(box, platformSelect.value, streamIdInput.value.trim());
+        });
+
+        streamIdInput.addEventListener('keydown', (e) => {
+            e.stopPropagation();
+            if (e.key === 'Enter') {
+                loadStream(box, platformSelect.value, streamIdInput.value.trim());
+            }
+        });
+
+        streamIdInput.addEventListener('click', (e) => e.stopPropagation());
+        platformSelect.addEventListener('click', (e) => e.stopPropagation());
+    });
+
+    // ★修正ポイント: より柔軟で確実なURL解析ロジック（正規表現）
+    function extractId(platform, inputVal) {
+        if (!inputVal) return "";
+
+        // URLっぽくない単なる文字列（ID）ならそのまま返す
+        if (!/^(http|https|www\.)/i.test(inputVal)) {
+            return inputVal;
+        }
+
+        if (platform === 'twitch') {
+            // Twitchの様々なURLに対応 (例: https://www.twitch.tv/fps_shaka や https://twitch.tv/fps_shaka?referrer=...)
+            const twitchRegex = /(?:https?:\/\/)?(?:www\.)?twitch\.tv\/([a-zA-Z0-9_]+)/i;
+            const match = inputVal.match(twitchRegex);
+            // directory や p 等のシステム予約語でなければIDとする
+            if (match && !['directory', 'p', 'videos', 'moderator'].includes(match[1])) {
+                return match[1];
+            }
+        } 
+        
+        if (platform === 'youtube') {
+            // YouTubeの主要なURLの動画ID（11桁）を確実に抜き出す正規表現
+            const youtubeRegex = /^.*(?:(?:youtu\.be\/|v\/|vi\/|u\/\w\/|embed\/|shorts\/|live\/)|(?:(?:watch)?\?v(?:i)?=|\&v(?:i)?=))([^#\&\?]*).*/;
+            const match = inputVal.match(youtubeRegex);
+            if (match && match[1].length === 11) {
+                return match[1];
+            }
+        }
+
+        return "";
+    }
+
+    function loadStream(box, platform, rawInput) {
+        const iframe = box.querySelector('iframe');
+        const placeholder = box.querySelector('.placeholder-text');
+        
+        if (!rawInput) { 
+            alert('URLまたはIDを入力してください！'); 
+            return; 
+        }
+
+        const id = extractId(platform, rawInput);
+
+        if (!id) {
+            alert('URLから配信IDを解析できませんでした。正しいURLかIDを入力してください。');
+            return;
+        }
+
+        let embedUrl = "";
+        if (platform === 'twitch') {
+            // もし完全なローカルファイル(file:///)で開いている場合、parent=localhost が無効化される場合があります。
+            // その場合は parent=127.0.0.1 等に書き換えることで動くことがあります。
+            embedUrl = `https://player.twitch.tv/?channel=${id}&parent=localhost&parent=127.0.0.1`;
+        } else if (platform === 'youtube') {
+            embedUrl = `https://www.youtube.com/embed/${id}?autoplay=1&mute=1`; // 自動再生&消音パラメータを追加
+        }
+
+        iframe.src = embedUrl;
+        iframe.style.display = 'block';
+        placeholder.style.display = 'none';
+    }
+</script>
+
+</body>
+</html>
