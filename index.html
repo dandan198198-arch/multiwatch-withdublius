@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>カスタム・マルチビューアー（エラー修正版）</title>
+    <title>カスタム・マルチビューアー（完成版）</title>
     <style>
         body {
             margin: 0;
@@ -184,6 +184,7 @@
 </head>
 <body>
 
+<!-- 画面左上の数量変更パネル -->
 <div class="global-control">
     <span>表示枠数:</span>
     <button id="decrease-btn">−</button>
@@ -192,16 +193,15 @@
 </div>
 
 <div class="grid-container count-4" id="grid-container">
-    <!-- 1〜6枠 -->
     <script>
-        // HTMLの記述をスッキリさせるため、JSで6個の枠を自動生成します
+        // JSで6個の枠を自動生成
         for (let i = 1; i <= 6; i++) {
             document.write(`
                 <div class="stream-box" data-index="${i}" style="${i > 4 ? 'display: none;' : ''}">
                     <div class="input-panel">
                         <select class="platform-select">
-                            <option value="twitch">Twitch</option>
                             <option value="youtube">YouTube</option>
+                            <option value="twitch">Twitch</option>
                         </select>
                         <input type="text" class="stream-id" placeholder="URL または ID を入力">
                         <button class="load-btn">表示</button>
@@ -288,27 +288,23 @@
         platformSelect.addEventListener('click', (e) => e.stopPropagation());
     });
 
-    // ★修正ポイント: より柔軟で確実なURL解析ロジック（正規表現）
+    // URLからIDを自動抽出するロジック
     function extractId(platform, inputVal) {
         if (!inputVal) return "";
 
-        // URLっぽくない単なる文字列（ID）ならそのまま返す
         if (!/^(http|https|www\.)/i.test(inputVal)) {
             return inputVal;
         }
 
         if (platform === 'twitch') {
-            // Twitchの様々なURLに対応 (例: https://www.twitch.tv/fps_shaka や https://twitch.tv/fps_shaka?referrer=...)
             const twitchRegex = /(?:https?:\/\/)?(?:www\.)?twitch\.tv\/([a-zA-Z0-9_]+)/i;
             const match = inputVal.match(twitchRegex);
-            // directory や p 等のシステム予約語でなければIDとする
             if (match && !['directory', 'p', 'videos', 'moderator'].includes(match[1])) {
                 return match[1];
             }
         } 
         
         if (platform === 'youtube') {
-            // YouTubeの主要なURLの動画ID（11桁）を確実に抜き出す正規表現
             const youtubeRegex = /^.*(?:(?:youtu\.be\/|v\/|vi\/|u\/\w\/|embed\/|shorts\/|live\/)|(?:(?:watch)?\?v(?:i)?=|\&v(?:i)?=))([^#\&\?]*).*/;
             const match = inputVal.match(youtubeRegex);
             if (match && match[1].length === 11) {
@@ -337,11 +333,12 @@
 
         let embedUrl = "";
         if (platform === 'twitch') {
-            // もし完全なローカルファイル(file:///)で開いている場合、parent=localhost が無効化される場合があります。
-            // その場合は parent=127.0.0.1 等に書き換えることで動くことがあります。
-            embedUrl = `https://player.twitch.tv/?channel=${id}&parent=localhost&parent=127.0.0.1`;
+            // ★【Twitch接続拒否対策】現在のドメイン（localhostやxxxxx.github.io）を自動取得してparentに渡す
+            const currentDomain = window.location.hostname;
+            embedUrl = `https://player.twitch.tv/?channel=${id}&parent=${currentDomain}&autoplay=true`;
         } else if (platform === 'youtube') {
-            embedUrl = `https://www.youtube.com/embed/${id}?autoplay=1&mute=1`; // 自動再生&消音パラメータを追加
+            // YouTube埋め込みエラー153対策
+            embedUrl = `https://www.youtube.com/embed/${id}?autoplay=1&mute=1`;
         }
 
         iframe.src = embedUrl;
